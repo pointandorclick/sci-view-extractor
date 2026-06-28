@@ -137,7 +137,8 @@ impl<'a> PicReader<'a> {
 
     /// Read medium-format coordinates (2 bytes relative to current position).
     /// First byte = Y delta, second byte = X delta.
-    /// Bit 7 of each = sign (1 = negative), bits 0-6 = magnitude.
+    /// Y: bit 7 = sign (1 = negative), bits 0-6 = magnitude.
+    /// X: bit 7 = sign (1 = negative), magnitude = 128 - (bits 0-6).
     fn read_medium_coords(&mut self, cur_x: i32, cur_y: i32) -> Result<(i32, i32), SciError> {
         let y_byte = self.read_byte()?;
         let x_byte = self.read_byte()?;
@@ -149,7 +150,7 @@ impl<'a> PicReader<'a> {
         };
 
         let dx = if x_byte & 0x80 != 0 {
-            -((x_byte & 0x7F) as i32)
+            -((128 - (x_byte & 0x7F) as i32))
         } else {
             x_byte as i32
         };
@@ -643,7 +644,15 @@ fn put_pixel(screens: &mut PicScreens, state: &DrawState, x: i32, y: i32) {
     }
 }
 
-/// Stack-based flood fill on all enabled screens.
+/// Scanline-based flood fill matching ScummVM's vectorFloodFill.
+///
+/// The boundary screen depends on which screens are enabled:
+/// - Visual enabled: match against visual screen (white = unfilled)
+/// - Priority only: match against priority screen (0 = unfilled)
+/// - Control only: match against control screen (0 = unfilled)
+///
+/// All enabled screens are written to, but only one screen is used for
+/// boundary detection.
 fn flood_fill(screens: &mut PicScreens, state: &DrawState, start_x: i32, start_y: i32) {
     if start_x < 0
         || start_y < 0
@@ -653,135 +662,151 @@ fn flood_fill(screens: &mut PicScreens, state: &DrawState, start_x: i32, start_y
         return;
     }
 
-    let w = screens.width;
-    let h = screens.height;
+    let w = screens.width as i32;
+    let h = screens.height as i32;
+    let wu = screens.width;
+    let start_idx = start_y as usize * wu + start_x as usize;
 
-    // Determine which screen to use as the fill boundary.
-    // The fill uses the visual screen as boundary in EGA mode,
-    // or whichever screen is enabled.
-    // Standard approach: fill on visual screen bounded by non-white pixels,
-    // fill on priority screen bounded by non-zero pixels,
-    // fill on control screen bounded by non-zero pixels.
+    let color_white: u8 = if state.is_ega { 15 } else { 0xFF };
 
-    if state.visual_enabled {
-        let target_color = if state.is_ega {
-            // In EGA, white is color 15 (0x0F)
-            15u8
+    // Determine which screen to use for fill-match boundary detection,
+    // and check abort conditions (taken directly from Sierra SCI via ScummVM).
+    #[derive(Clone, Copy)]
+    enum MatchScreen { Visual, Priority, Control }
+
+    let (match_screen, search_color) = if state.visual_enabled {
+        // Abort if fill color is white, or start pixel isn't white
+        let search = screens.visual[start_idx];
+        let search = if state.is_ega {
+            // EGA: extract visible color from dithered byte
+            if (start_x ^ start_y) & 1 != 0 {
+                (search ^ (search >> 4)) & 0x0F
+            } else {
+                search & 0x0F
+            }
         } else {
-            // In VGA, white is 0xFF
-            0xFF
+            search
         };
+        if state.visual_color == color_white || search != color_white {
+            return;
+        }
+        (MatchScreen::Visual, search)
+    } else if state.priority_enabled {
+        // Abort if fill priority is 0, or start pixel's priority isn't 0
+        let search = screens.priority[start_idx];
+        if state.priority_color == 0 || search != 0 {
+            return;
+        }
+        (MatchScreen::Priority, search)
+    } else if state.control_enabled {
+        // Abort if fill control is 0, or start pixel's control isn't 0
+        let search = screens.control[start_idx];
+        if state.control_color == 0 || search != 0 {
+            return;
+        }
+        (MatchScreen::Control, search)
+    } else {
+        return;
+    };
 
-        let start_idx = start_y as usize * w + start_x as usize;
-        // Only fill if the starting pixel is the "empty" color
-        if screens.visual[start_idx] != target_color {
-            // Don't fill - already filled or not a fillable area
-        } else {
-            let fill_color_1;
-            let fill_color_2;
+    // Check if a pixel matches the fill-target on the boundary screen
+    let is_fill_match = |screens: &PicScreens, x: i32, y: i32| -> bool {
+        let idx = y as usize * wu + x as usize;
+        match match_screen {
+            MatchScreen::Visual => {
+                if state.is_ega {
+                    let c = screens.visual[idx];
+                    let c = if (x ^ y) & 1 != 0 {
+                        (c ^ (c >> 4)) & 0x0F
+                    } else {
+                        c & 0x0F
+                    };
+                    c == search_color
+                } else {
+                    screens.visual[idx] == search_color
+                }
+            }
+            MatchScreen::Priority => screens.priority[idx] == search_color,
+            MatchScreen::Control => screens.control[idx] == search_color,
+        }
+    };
+
+    // Write a pixel to all enabled screens
+    let put_fill_pixel = |screens: &mut PicScreens, x: i32, y: i32| {
+        let idx = y as usize * wu + x as usize;
+        if state.visual_enabled {
             if state.is_ega {
                 let (c1, c2) = state.ega_dither[state.visual_color as usize];
-                fill_color_1 = c1;
-                fill_color_2 = c2;
-            } else {
-                fill_color_1 = state.visual_color;
-                fill_color_2 = state.visual_color;
-            }
-
-            // Scanline-based flood fill
-            let mut stack: Vec<(i32, i32)> = vec![(start_x, start_y)];
-            let mut visited = vec![false; w * h];
-
-            while let Some((x, y)) = stack.pop() {
-                if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-                    continue;
-                }
-                let idx = y as usize * w + x as usize;
-                if visited[idx] {
-                    continue;
-                }
-                if screens.visual[idx] != target_color {
-                    continue;
-                }
-
-                visited[idx] = true;
-
-                // Apply fill
                 if (x + y) % 2 == 0 {
-                    screens.visual[idx] = fill_color_1;
+                    screens.visual[idx] = c1;
                 } else {
-                    screens.visual[idx] = fill_color_2;
+                    screens.visual[idx] = c2;
                 }
-
-                if state.priority_enabled {
-                    screens.priority[idx] = state.priority_color;
-                }
-                if state.control_enabled {
-                    screens.control[idx] = state.control_color;
-                }
-
-                // No diagonal fills - only 4-connected
-                stack.push((x + 1, y));
-                stack.push((x - 1, y));
-                stack.push((x, y + 1));
-                stack.push((x, y - 1));
+            } else {
+                screens.visual[idx] = state.visual_color;
             }
         }
-    } else if state.priority_enabled {
-        // Fill on priority screen only
-        let start_idx = start_y as usize * w + start_x as usize;
-        if screens.priority[start_idx] != 0 {
-            return;
-        }
-
-        let mut stack: Vec<(i32, i32)> = vec![(start_x, start_y)];
-        let mut visited = vec![false; w * h];
-
-        while let Some((x, y)) = stack.pop() {
-            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-                continue;
-            }
-            let idx = y as usize * w + x as usize;
-            if visited[idx] || screens.priority[idx] != 0 {
-                continue;
-            }
-            visited[idx] = true;
+        if state.priority_enabled {
             screens.priority[idx] = state.priority_color;
-
-            if state.control_enabled {
-                screens.control[idx] = state.control_color;
-            }
-
-            stack.push((x + 1, y));
-            stack.push((x - 1, y));
-            stack.push((x, y + 1));
-            stack.push((x, y - 1));
         }
-    } else if state.control_enabled {
-        // Fill on control screen only
-        let start_idx = start_y as usize * w + start_x as usize;
-        if screens.control[start_idx] != 0 {
-            return;
-        }
-
-        let mut stack: Vec<(i32, i32)> = vec![(start_x, start_y)];
-        let mut visited = vec![false; w * h];
-
-        while let Some((x, y)) = stack.pop() {
-            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-                continue;
-            }
-            let idx = y as usize * w + x as usize;
-            if visited[idx] || screens.control[idx] != 0 {
-                continue;
-            }
-            visited[idx] = true;
+        if state.control_enabled {
             screens.control[idx] = state.control_color;
+        }
+    };
 
-            stack.push((x + 1, y));
-            stack.push((x - 1, y));
-            stack.push((x, y + 1));
-            stack.push((x, y - 1));
+    // Scanline flood fill (matching ScummVM's algorithm)
+    let mut stack: Vec<(i32, i32)> = vec![(start_x, start_y)];
+
+    while let Some((px, py)) = stack.pop() {
+        if !is_fill_match(screens, px, py) {
+            continue;
+        }
+
+        // Fill the starting pixel
+        put_fill_pixel(screens, px, py);
+
+        // Expand west
+        let mut cur_left = px;
+        while cur_left > 0 && is_fill_match(screens, cur_left - 1, py) {
+            cur_left -= 1;
+            put_fill_pixel(screens, cur_left, py);
+        }
+
+        // Expand east
+        let mut cur_right = px;
+        while cur_right < w - 1 && is_fill_match(screens, cur_right + 1, py) {
+            cur_right += 1;
+            put_fill_pixel(screens, cur_right, py);
+        }
+
+        // Check scanline above
+        if py > 0 {
+            let mut a_set = false;
+            for i in cur_left..=cur_right {
+                if is_fill_match(screens, i, py - 1) {
+                    if !a_set {
+                        stack.push((i, py - 1));
+                        a_set = true;
+                    }
+                } else {
+                    a_set = false;
+                }
+            }
+        }
+
+        // Check scanline below
+        if py < h - 1 {
+            let mut b_set = false;
+            for i in cur_left..=cur_right {
+                if is_fill_match(screens, i, py + 1) {
+                    if !b_set {
+                        stack.push((i, py + 1));
+                        b_set = true;
+                    }
+                } else {
+                    b_set = false;
+                }
+            }
         }
     }
 }
