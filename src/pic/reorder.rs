@@ -75,40 +75,31 @@ pub fn reorder_pic(data: &[u8]) -> Result<Vec<u8>, SciError> {
 
     // Copy data between palette and view_start (priority bands, control data, etc.)
     // view_start is relative to the output, PAL_SIZE+2 accounts for the OPX header + palette
-    if view_start > PAL_SIZE + 2 {
+    if view_start != PAL_SIZE + 2 {
         let extra = view_start - PAL_SIZE - 2;
         if seeker + extra > dsize {
             return Err(SciError::InvalidPic("PIC reorder: priority data truncated".into()));
         }
         dest[writer..writer + extra].copy_from_slice(&data[seeker..seeker + extra]);
         seeker += extra;
+        writer += extra;
     }
 
     // Copy remaining data after the view section to the end of dest
     let after_view = view_size + view_start + EXTRA_MAGIC_SIZE;
-    if dsize > after_view {
+    if dsize != after_view {
         let remaining = dsize - after_view;
-        if seeker + remaining > dsize {
-            // Just copy what we can
-            let available = dsize - seeker;
-            if available > 0 {
-                dest[after_view..after_view + available]
-                    .copy_from_slice(&data[seeker..seeker + available]);
-            }
-            seeker += available;
-        } else {
-            dest[after_view..after_view + remaining]
-                .copy_from_slice(&data[seeker..seeker + remaining]);
-            seeker += remaining;
-        }
+        dest[after_view..after_view + remaining]
+            .copy_from_slice(&data[seeker..seeker + remaining]);
+        seeker += remaining;
     }
 
     // Read cdata (compressed pixel data used by RLE decoder)
-    let cdata_end = (seeker + cdata_size).min(dsize);
-    let cdata = data[seeker..cdata_end].to_vec();
-    seeker = cdata_end;
+    let cdata = data[seeker..seeker + cdata_size].to_vec();
+    seeker += cdata_size;
 
     // Write embedded view at view_start position
+    let _ = writer; // writer was advanced past priority data, now jump to view_start
     writer = view_start;
     dest[writer] = 0xFE; // PIC_OP_OPX
     writer += 1;
@@ -136,9 +127,9 @@ pub fn reorder_pic(data: &[u8]) -> Result<Vec<u8>, SciError> {
     let rle_data = &data[seeker..];
     decode_rle_pic(rle_data, &cdata, &mut dest[writer..], view_size);
 
-    // Truncate output to appropriate size
-    let total_size = after_view.max(writer + view_size);
-    dest.truncate(total_size.min(dest.len()));
+    // ScummVM doesn't explicitly truncate - the dest buffer was pre-allocated
+    // at dsize. The total output is dsize bytes.
+    dest.truncate(dsize);
 
     // Ensure terminator
     if dest.last() != Some(&0xFF) {
@@ -151,7 +142,13 @@ pub fn reorder_pic(data: &[u8]) -> Result<Vec<u8>, SciError> {
 /// Decode RLE data for PIC reordering.
 /// rledata = control/RLE stream, pixeldata = literal pixel data stream
 ///
-/// Based on ScummVM's DecompressorLZW::decodeRLE
+/// Based on ScummVM's DecompressorLZW::decodeRLE.
+///
+/// The control byte is written directly to output, then additional data
+/// is appended based on the top 2 bits:
+///   0x00 or 0x40: copy `control` bytes from pixel stream
+///   0x80:         copy 1 byte from pixel stream
+///   0xC0:         nothing (control byte only)
 fn decode_rle_pic(rle_data: &[u8], pixel_data: &[u8], output: &mut [u8], size: usize) {
     let mut rle_pos = 0;
     let mut pix_pos = 0;
@@ -165,36 +162,35 @@ fn decode_rle_pic(rle_data: &[u8], pixel_data: &[u8], output: &mut [u8], size: u
         let control = rle_data[rle_pos];
         rle_pos += 1;
 
-        if control & 0x80 != 0 {
-            // RLE run
-            let count = (control & 0x3F) as usize;
-            if control & 0x40 != 0 {
-                // Repeat next pixel from pixel stream
-                if pix_pos < pixel_data.len() {
-                    let pixel = pixel_data[pix_pos];
-                    pix_pos += 1;
-                    for _ in 0..count {
-                        if out_pos >= size || out_pos >= output.len() {
-                            break;
-                        }
-                        output[out_pos] = pixel;
-                        out_pos += 1;
+        // Write the control byte itself to output
+        if out_pos < output.len() {
+            output[out_pos] = control;
+        }
+        out_pos += 1;
+
+        match control & 0xC0 {
+            0x00 | 0x40 => {
+                // Copy `control` literal bytes from pixel stream
+                let count = control as usize;
+                for _ in 0..count {
+                    if out_pos >= size || out_pos >= output.len() || pix_pos >= pixel_data.len() {
+                        break;
                     }
+                    output[out_pos] = pixel_data[pix_pos];
+                    pix_pos += 1;
+                    out_pos += 1;
                 }
-            } else {
-                // Skip (fill with 0)
-                out_pos += count;
             }
-        } else {
-            // Literal run: copy N bytes from pixel stream
-            let count = control as usize;
-            for _ in 0..count {
-                if out_pos >= size || out_pos >= output.len() || pix_pos >= pixel_data.len() {
-                    break;
+            0x80 => {
+                // Copy 1 byte from pixel stream
+                if out_pos < size && out_pos < output.len() && pix_pos < pixel_data.len() {
+                    output[out_pos] = pixel_data[pix_pos];
+                    pix_pos += 1;
+                    out_pos += 1;
                 }
-                output[out_pos] = pixel_data[pix_pos];
-                pix_pos += 1;
-                out_pos += 1;
+            }
+            _ => {
+                // 0xC0: control byte only, nothing more
             }
         }
     }

@@ -196,6 +196,11 @@ fn decompress_lzw1(data: &[u8], unpacked_size: usize) -> Result<Vec<u8>, SciErro
         old_code = Some(code);
     }
 
+    // Pad output to unpacked_size if LZW stream ended early (TOKEN_END before
+    // all bytes emitted). ScummVM allocates nUnpacked bytes and zeros are left
+    // in the buffer after the LZW data. This matters for method 4 (PIC reorder)
+    // where reorderPic operates on the full nUnpacked buffer.
+    output.resize(unpacked_size, 0);
     output.truncate(unpacked_size);
     Ok(output)
 }
