@@ -1,0 +1,4 @@
+.agentshell/
+.DS_Store
+output/
+target/
