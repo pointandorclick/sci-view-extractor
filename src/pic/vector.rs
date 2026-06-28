@@ -158,24 +158,64 @@ impl<'a> PicReader<'a> {
     }
 }
 
-/// Texture pattern table from ScummVM - used for textured circle/rect patterns.
-const PATTERN_TEXTURES: [u8; 32] = [
-    0x20, 0x94, 0x02, 0x24, 0x90, 0x82, 0xA4, 0xA2, 0x82, 0x09, 0x0A, 0x22, 0x12, 0x10, 0x42,
-    0x14, 0x91, 0x4A, 0x91, 0x11, 0x08, 0x12, 0x25, 0x10, 0x22, 0xA8, 0x14, 0x24, 0x00, 0x50,
-    0x24, 0x04,
+/// Circle pattern bitmaps from ScummVM (vectorPatternCircles).
+/// Each entry is a bitmap where each bit indicates whether to draw that pixel.
+/// Bits are read LSB-first across rows from top-left to bottom-right.
+const CIRCLE_BITMAPS: [&[u8]; 8] = [
+    &[0x01],
+    &[0x72, 0x02],
+    &[0xCE, 0xF7, 0x7D, 0x0E],
+    &[0x1C, 0x3E, 0x7F, 0x7F, 0x7F, 0x3E, 0x1C, 0x00],
+    &[0x38, 0xF8, 0xF3, 0xDF, 0x7F, 0xFF, 0xFD, 0xF7, 0x9F, 0x3F, 0x38],
+    &[0x70, 0xC0, 0x1F, 0xFE, 0xE3, 0x3F, 0xFF, 0xF7, 0x7F, 0xFF, 0xE7,
+      0x3F, 0xFE, 0xC3, 0x1F, 0xF8, 0x00],
+    &[0xF0, 0x01, 0xFF, 0xE1, 0xFF, 0xF8, 0x3F, 0xFF, 0xDF, 0xFF, 0xF7,
+      0xFF, 0xFD, 0x7F, 0xFF, 0x9F, 0xFF, 0xE3, 0xFF, 0xF0, 0x1F, 0xF0,
+      0x01],
+    &[0xE0, 0x03, 0xF8, 0x0F, 0xFC, 0x1F, 0xFE, 0x3F, 0xFE, 0x3F, 0xFF,
+      0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0xFE, 0x3F,
+      0xFE, 0x3F, 0xFC, 0x1F, 0xF8, 0x0F, 0xE0, 0x03],
 ];
 
-/// Circle pattern sizes (diameter data for each pattern size 0-7).
-/// Each entry is a list of half-widths for each row from center.
-const CIRCLE_PATTERNS: [&[u8]; 8] = [
-    &[0],                                           // size 0: single pixel
-    &[1, 0],                                        // size 1
-    &[1, 1, 0],                                     // size 2
-    &[2, 2, 1, 0],                                  // size 3
-    &[2, 2, 2, 1, 0],                               // size 4
-    &[3, 3, 2, 2, 1, 0],                            // size 5
-    &[3, 3, 3, 2, 2, 1, 0],                         // size 6
-    &[4, 4, 3, 3, 2, 2, 1, 0],                      // size 7
+/// Texture pattern offset table from ScummVM (vectorPatternTextureOffset).
+const PATTERN_TEXTURE_OFFSET: [u8; 128] = [
+    0x00, 0x18, 0x30, 0xc4, 0xdc, 0x65, 0xeb, 0x48,
+    0x60, 0xbd, 0x89, 0x04, 0x0a, 0xf4, 0x7d, 0x6d,
+    0x85, 0xb0, 0x8e, 0x95, 0x1f, 0x22, 0x0d, 0xdf,
+    0x2a, 0x78, 0xd5, 0x73, 0x1c, 0xb4, 0x40, 0xa1,
+    0xb9, 0x3c, 0xca, 0x58, 0x92, 0x34, 0xcc, 0xce,
+    0xd7, 0x42, 0x90, 0x0f, 0x8b, 0x7f, 0x32, 0xed,
+    0x5c, 0x9d, 0xc8, 0x99, 0xad, 0x4e, 0x56, 0xa6,
+    0xf7, 0x68, 0xb7, 0x25, 0x82, 0x37, 0x3a, 0x51,
+    0x69, 0x26, 0x38, 0x52, 0x9e, 0x9a, 0x4f, 0xa7,
+    0x43, 0x10, 0x80, 0xee, 0x3d, 0x59, 0x35, 0xcf,
+    0x79, 0x74, 0xb5, 0xa2, 0xb1, 0x96, 0x23, 0xe0,
+    0xbe, 0x05, 0xf5, 0x6e, 0x19, 0xc5, 0x66, 0x49,
+    0xf0, 0xd1, 0x54, 0xa9, 0x70, 0x4b, 0xa4, 0xe2,
+    0xe6, 0xe5, 0xab, 0xe4, 0xd2, 0xaa, 0x4c, 0xe3,
+    0x06, 0x6f, 0xc6, 0x4a, 0x75, 0xa3, 0x97, 0xe1,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// Texture pattern data from ScummVM (vectorPatternTextures).
+/// Boolean array indexed by offset from PATTERN_TEXTURE_OFFSET.
+const PATTERN_TEXTURES: [bool; 256] = [
+     true, true,false,false,false,false, true, true, true, true,false,false,false,false, true, true,
+    false,false,false,false,false,false,false,false, true, true, true, true, true, true, true, true,
+     true, true, true, true,false,false, true, true,false,false,false,false, true, true,false,false,
+    false,false,false,false,false,false,false,false, true, true, true, true, true, true, true, true,
+    false,false, true, true, true, true,false,false, true, true,false,false, true, true,false,false,
+    false,false,false,false,false,false,false,false, true, true, true, true, true, true, true, true,
+    false,false, true, true, true, true,false,false,false,false, true, true,false,false, true, true,
+    false,false,false,false,false,false,false,false, true, true, true, true, true, true, true, true,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
+    false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,
 ];
 
 /// Draw all vector data from the PIC opcode stream.
@@ -190,10 +230,6 @@ pub fn draw_vector_data(
 
     while reader.has_data() {
         let opcode = reader.read_byte()?;
-
-        if opcode >= 0xF0 {
-            
-        }
 
         match opcode {
             PIC_OP_SET_COLOR => {
@@ -345,22 +381,22 @@ fn draw_short_patterns(
     screens: &mut PicScreens,
     state: &mut DrawState,
 ) -> Result<(), SciError> {
-    let (mut x, mut y) = reader.read_abs_coords()?;
-
+    let mut pattern_texture = 0u8;
     if state.pattern_use_texture() {
-        let _texture = reader.read_byte()?;
+        pattern_texture = reader.read_byte()?;
     }
-    draw_pattern(screens, state, x, y);
+    let (mut x, mut y) = reader.read_abs_coords()?;
+    draw_pattern(screens, state, x, y, pattern_texture);
 
     while let Some(b) = reader.peek_byte() {
         if b >= 0xF0 {
             break;
         }
         if state.pattern_use_texture() {
-            let _texture = reader.read_byte()?;
+            pattern_texture = reader.read_byte()?;
         }
         let (x2, y2) = reader.read_rel_coords(x, y)?;
-        draw_pattern(screens, state, x2, y2);
+        draw_pattern(screens, state, x2, y2, pattern_texture);
         x = x2;
         y = y2;
     }
@@ -374,22 +410,22 @@ fn draw_medium_patterns(
     screens: &mut PicScreens,
     state: &mut DrawState,
 ) -> Result<(), SciError> {
-    let (mut x, mut y) = reader.read_abs_coords()?;
-
+    let mut pattern_texture = 0u8;
     if state.pattern_use_texture() {
-        let _texture = reader.read_byte()?;
+        pattern_texture = reader.read_byte()?;
     }
-    draw_pattern(screens, state, x, y);
+    let (mut x, mut y) = reader.read_abs_coords()?;
+    draw_pattern(screens, state, x, y, pattern_texture);
 
     while let Some(b) = reader.peek_byte() {
         if b >= 0xF0 {
             break;
         }
         if state.pattern_use_texture() {
-            let _texture = reader.read_byte()?;
+            pattern_texture = reader.read_byte()?;
         }
         let (x2, y2) = reader.read_medium_coords(x, y)?;
-        draw_pattern(screens, state, x2, y2);
+        draw_pattern(screens, state, x2, y2, pattern_texture);
         x = x2;
         y = y2;
     }
@@ -407,11 +443,12 @@ fn draw_absolute_patterns(
         if b >= 0xF0 {
             break;
         }
+        let mut pattern_texture = 0u8;
         if state.pattern_use_texture() {
-            let _texture = reader.read_byte()?;
+            pattern_texture = reader.read_byte()?;
         }
         let (x, y) = reader.read_abs_coords()?;
-        draw_pattern(screens, state, x, y);
+        draw_pattern(screens, state, x, y, pattern_texture);
     }
 
     Ok(())
@@ -484,16 +521,18 @@ fn handle_opx_vga(
             }
         }
         0x01 => {
-            // Embedded view (CEL): 3 bytes coords + 2 bytes size + cel data
-            let (x, y) = reader.read_abs_coords()?;
+            // Embedded view (CEL): 3 bytes padding + 2 bytes size + cel data
+            // ScummVM reads: vectorGetAbsCoordsNoMirror (3 bytes), then u16 LE size
+            // But in the reordered PIC, the 3 bytes after OPX 0x01 are padding (0,0,0),
+            // not coordinates. The actual display position comes from the cel header.
+            let _pad1 = reader.read_byte()?;
+            let _pad2 = reader.read_byte()?;
+            let _pad3 = reader.read_byte()?;
             let size_lo = reader.read_byte()? as usize;
             let size_hi = reader.read_byte()? as usize;
             let size = size_lo | (size_hi << 8);
             let cel_start = reader.pos;
-            // The CEL data starts 8 bytes into the size block
-            // (the size includes a small header before the actual pixel data)
-            draw_embedded_cel(reader.data, cel_start, size, x, y, screens);
-            // Skip past the cel data
+            draw_embedded_cel(reader.data, cel_start, size, screens);
             reader.pos = (cel_start + size).min(reader.data.len());
         }
         0x02 => {
@@ -748,66 +787,106 @@ fn flood_fill(screens: &mut PicScreens, state: &DrawState, start_x: i32, start_y
 }
 
 /// Draw a pattern (circle or rectangle) at the given position.
-fn draw_pattern(screens: &mut PicScreens, state: &DrawState, cx: i32, cy: i32) {
+/// Matches ScummVM's vectorPattern() with bounding box: (x-size, y-size) to (x+size+2, y+size+1).
+fn draw_pattern(
+    screens: &mut PicScreens,
+    state: &DrawState,
+    cx: i32,
+    cy: i32,
+    pattern_texture: u8,
+) {
     let size = state.pattern_size() as i32;
+    let use_texture = state.pattern_use_texture();
+    let texture_idx = ((pattern_texture >> 1) & 0x7F) as usize;
+    let texture_offset = if texture_idx < PATTERN_TEXTURE_OFFSET.len() {
+        PATTERN_TEXTURE_OFFSET[texture_idx] as usize
+    } else {
+        0
+    };
+
+    // Bounding box matching ScummVM: Common::Rect(x - size, y - size, x + size + 2, y + size + 1)
+    // Rect is exclusive on right/bottom, so iteration: left..right, top..bottom
+    let box_left = cx - size;
+    let box_top = cy - size;
+    let box_right = cx + size + 2; // exclusive
+    let box_bottom = cy + size + 1; // exclusive
 
     if state.pattern_is_rect() {
-        // Rectangle pattern
-        for dy in -size..=size {
-            for dx in -size..=size {
-                let px = cx + dx;
-                let py = cy + dy;
-                if !state.pattern_use_texture() || should_draw_texture(px, py, state.pattern_code) {
-                    put_pixel(screens, state, px, py);
+        if use_texture {
+            let mut texture_pos = texture_offset;
+            for y in box_top..box_bottom {
+                for x in box_left..box_right {
+                    if texture_pos < PATTERN_TEXTURES.len() && PATTERN_TEXTURES[texture_pos] {
+                        put_pixel(screens, state, x, y);
+                    }
+                    texture_pos += 1;
+                }
+            }
+        } else {
+            for y in box_top..box_bottom {
+                for x in box_left..box_right {
+                    put_pixel(screens, state, x, y);
                 }
             }
         }
     } else {
-        // Circle pattern
-        if size as usize >= CIRCLE_PATTERNS.len() {
+        // Circle pattern using bitmap data from ScummVM
+        if size as usize >= CIRCLE_BITMAPS.len() {
             return;
         }
-        let pattern = CIRCLE_PATTERNS[size as usize];
+        let circle_data = CIRCLE_BITMAPS[size as usize];
+        let mut bitmap_byte_idx = 0usize;
+        let mut bitmap = if !circle_data.is_empty() {
+            circle_data[0]
+        } else {
+            return;
+        };
+        let mut bit_no = 0u8;
 
-        // Draw from center outward
-        for (row, &half_width) in pattern.iter().enumerate() {
-            let hw = half_width as i32;
-            for dx in -hw..=hw {
-                // Draw above and below center
-                if row == 0 {
-                    let px = cx + dx;
-                    let py = cy;
-                    if !state.pattern_use_texture()
-                        || should_draw_texture(px, py, state.pattern_code)
-                    {
-                        put_pixel(screens, state, px, py);
-                    }
-                } else {
-                    let r = row as i32;
-                    for &dy in &[-r, r] {
-                        let px = cx + dx;
-                        let py = cy + dy;
-                        if !state.pattern_use_texture()
-                            || should_draw_texture(px, py, state.pattern_code)
-                        {
-                            put_pixel(screens, state, px, py);
+        if use_texture {
+            let mut texture_pos = texture_offset;
+            for y in box_top..box_bottom {
+                for x in box_left..box_right {
+                    if bit_no == 8 {
+                        bitmap_byte_idx += 1;
+                        if bitmap_byte_idx < circle_data.len() {
+                            bitmap = circle_data[bitmap_byte_idx];
+                        } else {
+                            bitmap = 0;
                         }
+                        bit_no = 0;
                     }
+                    if bitmap & 1 != 0 {
+                        if texture_pos < PATTERN_TEXTURES.len() && PATTERN_TEXTURES[texture_pos] {
+                            put_pixel(screens, state, x, y);
+                        }
+                        texture_pos += 1;
+                    }
+                    bit_no += 1;
+                    bitmap >>= 1;
+                }
+            }
+        } else {
+            for y in box_top..box_bottom {
+                for x in box_left..box_right {
+                    if bit_no == 8 {
+                        bitmap_byte_idx += 1;
+                        if bitmap_byte_idx < circle_data.len() {
+                            bitmap = circle_data[bitmap_byte_idx];
+                        } else {
+                            bitmap = 0;
+                        }
+                        bit_no = 0;
+                    }
+                    if bitmap & 1 != 0 {
+                        put_pixel(screens, state, x, y);
+                    }
+                    bit_no += 1;
+                    bitmap >>= 1;
                 }
             }
         }
     }
-}
-
-/// Determine if a pixel should be drawn based on the texture pattern.
-fn should_draw_texture(x: i32, y: i32, pattern_code: u8) -> bool {
-    // Use the pattern_code to select a texture entry
-    let texture_idx = (pattern_code >> 1) & 0x0F;
-    let texture = PATTERN_TEXTURES[texture_idx as usize];
-
-    // Use x,y position to index into the 8-bit texture
-    let bit = ((y.unsigned_abs() % 4) * 2 + (x.unsigned_abs() % 2)) as u8;
-    texture & (1 << bit) != 0
 }
 
 /// Draw an embedded CEL (bitmap) from within the PIC vector data.
@@ -820,17 +899,15 @@ fn should_draw_texture(x: i32, y: i32, pattern_code: u8) -> bool {
 ///   [7]:   compress flag
 ///
 /// RLE pixel data starts at cel_start + 8.
-/// RLE control byte format:
-///   bit 7 set: run-length encoded
-///     bit 6 set: fill with clear color, length = control & 0x3F
-///     bit 6 clear: fill with next literal byte, length = control & 0x3F
-///   bit 7 clear: literal run, length = control byte
+/// VGA RLE control byte format (matches ScummVM's unpackCelData for kViewVga):
+///   0x00-0x3F: literal copy, length = control & 0x3F
+///   0x40-0x7F: literal copy, length = (control & 0x3F) + 64
+///   0x80-0xBF: fill with next byte, length = control & 0x3F
+///   0xC0-0xFF: skip (clear color), length = control & 0x3F
 fn draw_embedded_cel(
     data: &[u8],
     cel_start: usize,
     size: usize,
-    disp_x: i32,
-    disp_y: i32,
     screens: &mut PicScreens,
 ) {
     if cel_start + 8 > data.len() || size < 8 {
@@ -859,52 +936,53 @@ fn draw_embedded_cel(
         let control = rle_data[rle_pos];
         rle_pos += 1;
 
-        if control & 0x80 != 0 {
-            // Run-length encoded
-            let length = (control & 0x3F) as usize;
-            if control & 0x40 != 0 {
-                // Fill with clear color
-                for _ in 0..length {
-                    if pix_pos >= total_pixels {
+        let run_length = match control & 0xC0 {
+            0x00 => (control & 0x3F) as usize,
+            0x40 => (control & 0x3F) as usize + 64,
+            0x80 => (control & 0x3F) as usize,
+            0xC0 => (control & 0x3F) as usize,
+            _ => unreachable!(),
+        };
+
+        match control & 0xC0 {
+            0x00 | 0x40 => {
+                // Literal copy from rle stream
+                let count = run_length.min(total_pixels - pix_pos);
+                for _ in 0..count {
+                    if rle_pos >= rle_data.len() {
                         break;
                     }
-                    pixels[pix_pos] = clear_color;
+                    pixels[pix_pos] = rle_data[rle_pos];
+                    rle_pos += 1;
                     pix_pos += 1;
                 }
-            } else {
-                // Fill with next literal byte
+            }
+            0x80 => {
+                // Fill with next byte
                 if rle_pos >= rle_data.len() {
                     break;
                 }
                 let fill_byte = rle_data[rle_pos];
                 rle_pos += 1;
-                for _ in 0..length {
-                    if pix_pos >= total_pixels {
-                        break;
-                    }
+                let count = run_length.min(total_pixels - pix_pos);
+                for _ in 0..count {
                     pixels[pix_pos] = fill_byte;
                     pix_pos += 1;
                 }
             }
-        } else {
-            // Literal run
-            let length = control as usize;
-            for _ in 0..length {
-                if pix_pos >= total_pixels || rle_pos >= rle_data.len() {
-                    break;
-                }
-                pixels[pix_pos] = rle_data[rle_pos];
-                rle_pos += 1;
-                pix_pos += 1;
+            0xC0 => {
+                // Skip pixels (already filled with clear_color)
+                pix_pos += run_length.min(total_pixels - pix_pos);
             }
+            _ => unreachable!(),
         }
     }
 
-    // Blit the decoded pixels onto the visual screen
+    // Blit the decoded pixels onto the visual screen at (0, 0)
     for row in 0..height {
         for col in 0..width {
-            let px = disp_x + col as i32;
-            let py = disp_y + row as i32;
+            let px = col;
+            let py = row;
 
             let src_idx = row * width + col;
             let color = pixels[src_idx];
@@ -913,12 +991,8 @@ fn draw_embedded_cel(
                 continue;
             }
 
-            if px >= 0
-                && py >= 0
-                && (px as usize) < screens.width
-                && (py as usize) < screens.height
-            {
-                let dst_idx = py as usize * screens.width + px as usize;
+            if px < screens.width && py < screens.height {
+                let dst_idx = py * screens.width + px;
                 screens.visual[dst_idx] = color;
             }
         }
