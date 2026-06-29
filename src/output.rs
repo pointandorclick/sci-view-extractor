@@ -8,11 +8,14 @@ use crate::pic::PicScreens;
 
 /// Export all three screens from a PIC as PNG files.
 /// If `pad` is true and the image height is 190, pad to 200 by adding 10 black rows at the top.
+/// If `remap_priority` is true, remap priority values to sequential walk-behind numbers (1, 2, 3, ...)
+/// so they map directly to AGS walk-behind areas.
 pub fn export_pic(
     screens: &PicScreens,
     output_dir: &Path,
     pic_number: u16,
     pad: bool,
+    remap_priority: bool,
 ) -> Result<(), SciError> {
     fs::create_dir_all(output_dir).map_err(|e| SciError::Io(e))?;
 
@@ -25,11 +28,41 @@ pub fn export_pic(
     export_visual_png(screens, &visual_path, pad_rows)?;
 
     if screens.has_priority_control {
-        export_mask_png(&screens.priority, screens.width, screens.height, &priority_path, pad_rows)?;
+        let priority_data = if remap_priority {
+            remap_priority_to_walkbehinds(&screens.priority)
+        } else {
+            screens.priority.clone()
+        };
+        export_mask_png(&priority_data, screens.width, screens.height, &priority_path, pad_rows)?;
         export_mask_png(&screens.control, screens.width, screens.height, &control_path, pad_rows)?;
     }
 
     Ok(())
+}
+
+/// Remap priority values to sequential walk-behind numbers.
+/// Finds all unique non-zero priority values, sorts them, and maps them to 1, 2, 3, ...
+/// so they correspond directly to AGS walk-behind area numbers.
+/// Priority 0 (no area) is preserved as 0.
+fn remap_priority_to_walkbehinds(priority: &[u8]) -> Vec<u8> {
+    // Collect unique non-zero priority values
+    let mut seen = [false; 16];
+    for &p in priority {
+        seen[p as usize] = true;
+    }
+
+    // Build mapping: original priority value -> sequential walk-behind number
+    let mut mapping = [0u8; 16];
+    let mut next_wb = 1u8;
+    for i in 1..16 {
+        if seen[i] {
+            mapping[i] = next_wb;
+            next_wb += 1;
+        }
+    }
+
+    // Apply mapping
+    priority.iter().map(|&p| mapping[p as usize]).collect()
 }
 
 /// Export the visual screen as a 24-bit RGB PNG.

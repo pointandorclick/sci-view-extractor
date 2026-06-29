@@ -37,6 +37,12 @@ struct Args {
     /// Disable padding 190px images to 200px (10 black rows at top).
     #[arg(long)]
     no_pad: bool,
+
+    /// Disable remapping priority values to sequential walk-behind numbers (1, 2, 3, ...).
+    /// By default, priority values are remapped so they map directly to AGS walk-behind
+    /// areas 1-N. Use this flag to keep the original SCI priority values (0-15).
+    #[arg(long)]
+    no_remap_priority: bool,
 }
 
 fn main() {
@@ -182,7 +188,7 @@ fn extract_pic(
         .with_context(|| format!("Failed to decode PIC {}", entry.number))?;
 
     // Export as PNG files
-    output::export_pic(&screens, &args.output_dir, entry.number, !args.no_pad)
+    output::export_pic(&screens, &args.output_dir, entry.number, !args.no_pad, !args.no_remap_priority)
         .with_context(|| format!("Failed to export PIC {}", entry.number))?;
 
     Ok(())

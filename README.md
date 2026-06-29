@@ -41,6 +41,8 @@ sci-view-extractor /path/to/game/directory /path/to/output -r 100,200,300
 | `--list` | List PIC resources without extracting |
 | `-r`, `--resources` | Extract only specific PIC numbers (comma-separated) |
 | `-v`, `--verbose` | Verbose output |
+| `--no-pad` | Disable padding 190px images to 200px |
+| `--no-remap-priority` | Keep original SCI priority values instead of remapping to sequential walk-behind numbers |
 
 ### Output files
 
@@ -51,6 +53,14 @@ pic_100_visual.png
 pic_100_priority.png
 pic_100_control.png
 ```
+
+### Priority remapping for AGS
+
+By default, priority values are remapped to sequential walk-behind numbers (1, 2, 3, ...) for easy use in AGS. SCI games use priority values 0-15 but typically only a subset of these values appear in any given PIC. Without remapping, importing a priority mask into AGS would create walk-behind areas with scattered numbers (e.g. 4, 7, 12), requiring you to hunt through the menu to find them.
+
+With remapping enabled (the default), the unique non-zero priority values are renumbered sequentially starting from 1. For example, if a PIC uses SCI priorities 0, 4, 7, and 12, they become 0, 1, 2, 3 in the output -- mapping directly to AGS walk-behind areas 1, 2, and 3.
+
+Use `--no-remap-priority` to preserve the original SCI priority values if needed.
 
 ## Supported games
 
