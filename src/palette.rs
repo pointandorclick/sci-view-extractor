@@ -48,6 +48,29 @@ const SCI_PAL_FORMAT_VARIABLE: u8 = 1; // 4 bytes per entry: used, R, G, B
 /// - SCI0/SCI1: data[0]==0 && data[1]==1 → offset 260, 256 colors, 4 bytes each
 /// - SCI1.1: start_color at data[25], count at data[29..31] LE, format at data[32], data at offset 37
 pub fn parse_palette_resource(data: &[u8]) -> Result<[u8; 768], SciError> {
+    if data.len() < 14 {
+        return Err(SciError::InvalidPalette(format!(
+            "Palette resource too small: {} bytes",
+            data.len()
+        )));
+    }
+
+    // Try to detect HunkPalette format (SCI32): byte at offset 10 is the palette
+    // count (should be 1), and the data doesn't match SCI0/SCI1 signatures.
+    let is_sci0_sci1 = data.len() >= 37
+        && ((data[0] == 0 && data[1] == 1)
+            || (data[0] == 0 && data[1] == 0 && data.len() >= 31
+                && u16::from_be_bytes([data[29], data[30]]) == 0));
+
+    // Check if it could be a HunkPalette: offset 10 should be 1 (one palette),
+    // and the SCI0/SCI1/SCI1.1 detection shouldn't match
+    if !is_sci0_sci1 && data.len() >= 15 && data[10] == 1 {
+        // Try HunkPalette first; fall back to SCI1.1 format on failure
+        if let Ok(pal) = parse_hunk_palette(data) {
+            return Ok(pal);
+        }
+    }
+
     if data.len() < 37 {
         return Err(SciError::InvalidPalette(format!(
             "Palette resource too small: {} bytes",
@@ -56,10 +79,6 @@ pub fn parse_palette_resource(data: &[u8]) -> Result<[u8; 768], SciError> {
     }
 
     let mut palette = [0u8; 768];
-
-    let is_sci0_sci1 = (data[0] == 0 && data[1] == 1)
-        || (data[0] == 0 && data[1] == 0 && data.len() >= 31
-            && u16::from_be_bytes([data[29], data[30]]) == 0);
 
     if is_sci0_sci1 {
         // SCI0/SCI1 palette format
@@ -137,6 +156,82 @@ pub fn parse_palette_resource(data: &[u8]) -> Result<[u8; 768], SciError> {
 /// Uses the same format as standalone palette resources.
 pub fn parse_embedded_palette(data: &[u8]) -> Result<[u8; 768], SciError> {
     parse_palette_resource(data)
+}
+
+/// Parse a SCI32 HunkPalette resource.
+///
+/// Layout (matching ScummVM's HunkPalette class):
+///   [10]:    number of palettes (uint8, always 0 or 1)
+///   [13]:    end of header (kHunkPaletteHeaderSize = 13)
+///   The palette entry data starts at offset 13 + 2*numPalettes (getPalPointer).
+///   For numPalettes=1, that's offset 15.
+///
+/// Palette entry header (22 bytes, kEntryHeaderSize):
+///   [+10]:   start color index (uint16 LE)
+///   [+14]:   color count (uint16 LE)
+///   [+16]:   default "used" flag (uint8)
+///   [+17]:   shared used flag (uint8) — if 1, no per-color used byte
+///
+/// Color data follows the 22-byte entry header:
+///   If shared_used: 3 bytes per color (R, G, B)
+///   If !shared_used: 4 bytes per color (used, R, G, B)
+pub fn parse_hunk_palette(data: &[u8]) -> Result<[u8; 768], SciError> {
+    const HUNK_HEADER_SIZE: usize = 13;
+    const ENTRY_HEADER_SIZE: usize = 22;
+
+    if data.len() < HUNK_HEADER_SIZE {
+        return Err(SciError::InvalidPalette("HunkPalette too small".into()));
+    }
+
+    let num_palettes = data[10];
+    if num_palettes == 0 {
+        return Err(SciError::InvalidPalette("HunkPalette has 0 palettes".into()));
+    }
+
+    // ScummVM's getPalPointer(): _data.subspan(kHunkPaletteHeaderSize + (2 * _numPalettes))
+    // The entry data starts directly at this offset — no indirection.
+    let entry_start = HUNK_HEADER_SIZE + 2 * (num_palettes as usize);
+
+    if entry_start + ENTRY_HEADER_SIZE > data.len() {
+        return Err(SciError::InvalidPalette("HunkPalette entry header truncated".into()));
+    }
+
+    let entry = &data[entry_start..];
+
+    let start_color = u16::from_le_bytes([entry[10], entry[11]]) as usize;
+    let color_count = u16::from_le_bytes([entry[14], entry[15]]) as usize;
+    let _used_flag = entry[16];
+    let shared_used = entry[17] != 0;
+
+    let color_data = &entry[ENTRY_HEADER_SIZE..];
+    let bytes_per_color: usize = if shared_used { 3 } else { 4 };
+
+    let mut palette = [0u8; 768];
+
+    for i in 0..color_count {
+        let off = i * bytes_per_color;
+        if off + bytes_per_color > color_data.len() {
+            break;
+        }
+
+        let color_index = start_color + i;
+        if color_index >= 256 {
+            break;
+        }
+
+        let (r, g, b) = if shared_used {
+            (color_data[off], color_data[off + 1], color_data[off + 2])
+        } else {
+            // used, R, G, B
+            (color_data[off + 1], color_data[off + 2], color_data[off + 3])
+        };
+
+        palette[color_index * 3] = r;
+        palette[color_index * 3 + 1] = g;
+        palette[color_index * 3 + 2] = b;
+    }
+
+    Ok(palette)
 }
 
 /// Distinct visible colors for priority/control masks.

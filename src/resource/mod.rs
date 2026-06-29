@@ -8,6 +8,7 @@ pub enum SciVersion {
     Sci0,
     Sci1,
     Sci11,
+    Sci32,
 }
 
 /// Resource type identifiers as stored in the map type directory.
@@ -61,6 +62,12 @@ impl ResourceType {
 
     /// Convert SCI0 type number (0-based) to the standard 0x80-based type byte.
     pub fn from_sci0_type(t: u8) -> Option<Self> {
+        Self::from_byte(t + 0x80)
+    }
+
+    /// Convert a SCI32 type directory byte to the standard 0x80-based type byte.
+    /// SCI32 games like GK1/QFG4 use the same 0x00-0x11 numbering as SCI0 types.
+    pub fn from_sci32_type(t: u8) -> Option<Self> {
         Self::from_byte(t + 0x80)
     }
 

@@ -33,6 +33,10 @@ struct Args {
     /// Verbose output.
     #[arg(long, short)]
     verbose: bool,
+
+    /// Disable padding 190px images to 200px (10 black rows at top).
+    #[arg(long)]
+    no_pad: bool,
 }
 
 fn main() {
@@ -59,9 +63,24 @@ fn run(args: &Args) -> Result<()> {
     let resource_map =
         ResourceMap::parse(&map_path).context("Failed to parse resource map")?;
 
+    // The resource version used for volume reading and PIC decoding may differ
+    // from the map format version. SCI32 games like GK1 use SCI1-style map
+    // entries (6-byte, 0x80 type bytes) but SCI32 volume headers (13-byte).
+    let resource_version = if resource_map.version == SciVersion::Sci32 {
+        SciVersion::Sci32
+    } else if let Some(entry) = resource_map.entries.first() {
+        if volume::detect_sci32(game_dir, entry) {
+            SciVersion::Sci32
+        } else {
+            resource_map.version
+        }
+    } else {
+        resource_map.version
+    };
+
     eprintln!(
         "SCI version: {:?} ({} total resources)",
-        resource_map.version,
+        resource_version,
         resource_map.entries.len()
     );
 
@@ -100,7 +119,7 @@ fn run(args: &Args) -> Result<()> {
     }
 
     // Load game palette (for VGA games)
-    let game_palette = load_game_palette(game_dir, &resource_map);
+    let game_palette = load_game_palette(game_dir, &resource_map, resource_version);
 
     if args.verbose {
         if game_palette.is_some() {
@@ -123,7 +142,7 @@ fn run(args: &Args) -> Result<()> {
             entry.number
         );
 
-        match extract_pic(game_dir, entry, &resource_map, &game_palette, args) {
+        match extract_pic(game_dir, entry, resource_version, &game_palette, args) {
             Ok(()) => {
                 success += 1;
                 if args.verbose {
@@ -146,12 +165,12 @@ fn run(args: &Args) -> Result<()> {
 fn extract_pic(
     game_dir: &std::path::Path,
     entry: &sci_view_extractor::resource::ResourceEntry,
-    resource_map: &ResourceMap,
+    version: SciVersion,
     game_palette: &Option<[u8; 768]>,
     args: &Args,
 ) -> Result<()> {
     // Read and decompress the PIC resource
-    let data = volume::read_resource(game_dir, entry, resource_map.version)
+    let data = volume::read_resource(game_dir, entry, version)
         .with_context(|| format!("Failed to read PIC {}", entry.number))?;
 
     if args.verbose {
@@ -159,11 +178,11 @@ fn extract_pic(
     }
 
     // Decode the PIC into three screens
-    let screens = pic::decode_pic(&data, resource_map.version, game_palette.as_ref())
+    let screens = pic::decode_pic(&data, version, game_palette.as_ref())
         .with_context(|| format!("Failed to decode PIC {}", entry.number))?;
 
     // Export as PNG files
-    output::export_pic(&screens, &args.output_dir, entry.number)
+    output::export_pic(&screens, &args.output_dir, entry.number, !args.no_pad)
         .with_context(|| format!("Failed to export PIC {}", entry.number))?;
 
     Ok(())
@@ -173,8 +192,9 @@ fn extract_pic(
 fn load_game_palette(
     game_dir: &std::path::Path,
     resource_map: &ResourceMap,
+    version: SciVersion,
 ) -> Option<[u8; 768]> {
-    if resource_map.version == SciVersion::Sci0 {
+    if version == SciVersion::Sci0 {
         // SCI0 uses EGA - no palette resource needed
         return None;
     }
@@ -182,7 +202,7 @@ fn load_game_palette(
     // Try palette 999 first (common default), then 0
     for palette_num in [999, 0] {
         if let Some(entry) = resource_map.palette_entry(palette_num) {
-            if let Ok(data) = volume::read_resource(game_dir, entry, resource_map.version) {
+            if let Ok(data) = volume::read_resource(game_dir, entry, version) {
                 if let Ok(pal) = palette::parse_palette_resource(&data) {
                     return Some(pal);
                 }
@@ -193,7 +213,7 @@ fn load_game_palette(
     // Try any available palette
     let palette_entries = resource_map.palette_entries();
     if let Some(entry) = palette_entries.first() {
-        if let Ok(data) = volume::read_resource(game_dir, entry, resource_map.version) {
+        if let Ok(data) = volume::read_resource(game_dir, entry, version) {
             if let Ok(pal) = palette::parse_palette_resource(&data) {
                 return Some(pal);
             }

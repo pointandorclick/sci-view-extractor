@@ -7,10 +7,12 @@ use crate::palette::MASK_PALETTE;
 use crate::pic::PicScreens;
 
 /// Export all three screens from a PIC as PNG files.
+/// If `pad` is true and the image height is 190, pad to 200 by adding 10 black rows at the top.
 pub fn export_pic(
     screens: &PicScreens,
     output_dir: &Path,
     pic_number: u16,
+    pad: bool,
 ) -> Result<(), SciError> {
     fs::create_dir_all(output_dir).map_err(|e| SciError::Io(e))?;
 
@@ -18,19 +20,25 @@ pub fn export_pic(
     let priority_path = output_dir.join(format!("pic_{:03}_priority.png", pic_number));
     let control_path = output_dir.join(format!("pic_{:03}_control.png", pic_number));
 
-    export_visual_png(screens, &visual_path)?;
-    export_mask_png(&screens.priority, screens.width, screens.height, &priority_path)?;
-    export_mask_png(&screens.control, screens.width, screens.height, &control_path)?;
+    let pad_rows = if pad && screens.height == 190 { 10 } else { 0 };
+
+    export_visual_png(screens, &visual_path, pad_rows)?;
+
+    if screens.has_priority_control {
+        export_mask_png(&screens.priority, screens.width, screens.height, &priority_path, pad_rows)?;
+        export_mask_png(&screens.control, screens.width, screens.height, &control_path, pad_rows)?;
+    }
 
     Ok(())
 }
 
 /// Export the visual screen as a 24-bit RGB PNG.
-fn export_visual_png(screens: &PicScreens, path: &Path) -> Result<(), SciError> {
+fn export_visual_png(screens: &PicScreens, path: &Path, pad_rows: usize) -> Result<(), SciError> {
     let file = File::create(path).map_err(SciError::Io)?;
     let w = BufWriter::new(file);
 
-    let mut encoder = png::Encoder::new(w, screens.width as u32, screens.height as u32);
+    let out_height = screens.height + pad_rows;
+    let mut encoder = png::Encoder::new(w, screens.width as u32, out_height as u32);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
 
@@ -50,6 +58,14 @@ fn export_visual_png(screens: &PicScreens, path: &Path) -> Result<(), SciError> 
         rgb_data.push(b);
     }
 
+    // Prepend black padding rows at the top if needed
+    if pad_rows > 0 {
+        let pad_bytes = vec![0u8; screens.width * pad_rows * 3];
+        let mut padded = pad_bytes;
+        padded.extend_from_slice(&rgb_data);
+        rgb_data = padded;
+    }
+
     writer
         .write_image_data(&rgb_data)
         .map_err(|e| SciError::PngError(e.to_string()))?;
@@ -65,11 +81,13 @@ fn export_mask_png(
     width: usize,
     height: usize,
     path: &Path,
+    pad_rows: usize,
 ) -> Result<(), SciError> {
     let file = File::create(path).map_err(SciError::Io)?;
     let w = BufWriter::new(file);
 
-    let mut encoder = png::Encoder::new(w, width as u32, height as u32);
+    let out_height = height + pad_rows;
+    let mut encoder = png::Encoder::new(w, width as u32, out_height as u32);
     encoder.set_color(png::ColorType::Indexed);
     encoder.set_depth(png::BitDepth::Eight);
 
@@ -80,10 +98,19 @@ fn export_mask_png(
         .write_header()
         .map_err(|e| SciError::PngError(e.to_string()))?;
 
-    // Mask data values are already 0-15, which map directly to palette indices
-    writer
-        .write_image_data(mask_data)
-        .map_err(|e| SciError::PngError(e.to_string()))?;
+    // Prepend black (index 0) padding rows, then the actual mask data
+    if pad_rows > 0 {
+        let mut padded = Vec::with_capacity(width * out_height);
+        padded.resize(width * pad_rows, 0); // index 0 = black
+        padded.extend_from_slice(mask_data);
+        writer
+            .write_image_data(&padded)
+            .map_err(|e| SciError::PngError(e.to_string()))?;
+    } else {
+        writer
+            .write_image_data(mask_data)
+            .map_err(|e| SciError::PngError(e.to_string()))?;
+    }
 
     Ok(())
 }

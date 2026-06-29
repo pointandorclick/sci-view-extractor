@@ -112,6 +112,10 @@ fn parse_type_directory(data: &[u8]) -> Result<(Vec<TypeDirEntry>, SciVersion), 
     let mut entries = Vec::new();
     let mut pos = 0;
 
+    // Detect SCI32 vs SCI1/SCI1.1: SCI32 uses low-byte types (0x00-0x1B),
+    // SCI1/SCI1.1 uses high-byte types (0x80-0x91).
+    let is_sci32 = data.first().map_or(false, |&b| b < 0x80 && b != 0xFF);
+
     while pos + 2 < data.len() {
         let type_byte = data[pos];
 
@@ -119,11 +123,22 @@ fn parse_type_directory(data: &[u8]) -> Result<(Vec<TypeDirEntry>, SciVersion), 
             break;
         }
 
-        if type_byte < 0x80 {
-            return Err(SciError::InvalidMap(format!(
-                "Invalid type byte {:#04x} at offset {pos}",
-                type_byte
-            )));
+        if is_sci32 {
+            // SCI32: type bytes are 0x00-0x1B, validate via ResourceType mapping
+            if type_byte > 0x1B {
+                return Err(SciError::InvalidMap(format!(
+                    "Invalid SCI32 type byte {:#04x} at offset {pos}",
+                    type_byte
+                )));
+            }
+        } else {
+            // SCI1/SCI1.1: type bytes are 0x80-0x91
+            if type_byte < 0x80 {
+                return Err(SciError::InvalidMap(format!(
+                    "Invalid type byte {:#04x} at offset {pos}",
+                    type_byte
+                )));
+            }
         }
 
         let offset = u16::from_le_bytes([data[pos + 1], data[pos + 2]]);
@@ -133,6 +148,10 @@ fn parse_type_directory(data: &[u8]) -> Result<(Vec<TypeDirEntry>, SciVersion), 
 
     if entries.is_empty() {
         return Err(SciError::InvalidMap("No type directory entries".into()));
+    }
+
+    if is_sci32 {
+        return Ok((entries, SciVersion::Sci32));
     }
 
     let version = detect_version(&entries, data.len())?;
@@ -186,7 +205,7 @@ fn parse_resource_entries(
     let mut entries = Vec::new();
     let entry_size: usize = match version {
         SciVersion::Sci1 => 6,
-        SciVersion::Sci11 => 5,
+        SciVersion::Sci11 | SciVersion::Sci32 => 5,
         SciVersion::Sci0 => unreachable!(),
     };
 
@@ -210,7 +229,7 @@ fn parse_resource_entries(
                     let off = packed & 0x0FFF_FFFF;
                     (vol, off)
                 }
-                SciVersion::Sci11 => {
+                SciVersion::Sci11 | SciVersion::Sci32 => {
                     let raw = data[pos + 2] as u32
                         | ((data[pos + 3] as u32) << 8)
                         | ((data[pos + 4] as u32) << 16);
@@ -220,8 +239,15 @@ fn parse_resource_entries(
                 SciVersion::Sci0 => unreachable!(),
             };
 
+            // SCI32 stores type bytes as 0x00-0x1B; convert to standard 0x80-based
+            let resource_type = if version == SciVersion::Sci32 {
+                dir_entry.type_byte + 0x80
+            } else {
+                dir_entry.type_byte
+            };
+
             entries.push(ResourceEntry {
-                resource_type: dir_entry.type_byte,
+                resource_type,
                 number,
                 volume,
                 offset,

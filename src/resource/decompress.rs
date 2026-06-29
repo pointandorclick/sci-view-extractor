@@ -32,9 +32,102 @@ pub fn decompress(
         3 => decompress_lzw1(data, unpacked_size), // + view reorder (not needed for PICs)
         4 => decompress_lzw1(data, unpacked_size), // + pic reorder (handled separately)
         18 | 19 | 20 => decompress_dcl(data, unpacked_size),
+        32 => decompress_lzs(data, unpacked_size),
         _ => Err(SciError::DecompressionError(format!(
             "Unknown compression method {method}"
         ))),
+    }
+}
+
+/// STACpack / LZS decompression for SCI32 resources.
+/// Based on the LZS algorithm (RFC 1974) as implemented in ScummVM.
+///
+/// ScummVM pre-allocates a zeroed output buffer and uses signed arithmetic
+/// for back-references. A back-reference offset exceeding the current write
+/// position reads zeroed bytes from before the logical start of the buffer.
+/// We emulate this by using a pre-allocated zeroed buffer and a write cursor.
+fn decompress_lzs(data: &[u8], unpacked_size: usize) -> Result<Vec<u8>, SciError> {
+    let mut reader = BitReaderMsb::new(data);
+    let mut output = vec![0u8; unpacked_size];
+    let mut wrote = 0usize;
+
+    loop {
+        if wrote >= unpacked_size {
+            break;
+        }
+
+        let control = reader.read_bits(1)?;
+        if control == 1 {
+            // Compressed reference
+            let is_short = reader.read_bits(1)?;
+            let offs: usize;
+            if is_short == 1 {
+                // 7-bit offset
+                offs = reader.read_bits(7)? as usize;
+                if offs == 0 {
+                    // End marker
+                    break;
+                }
+            } else {
+                // 11-bit offset
+                offs = reader.read_bits(11)? as usize;
+            }
+
+            let clen = lzs_get_comp_len(&mut reader)?;
+            if clen == 0 {
+                return Err(SciError::DecompressionError(
+                    "LZS: length mismatch".into(),
+                ));
+            }
+
+            // Copy from history buffer. If offs > wrote, the source bytes
+            // are from the zeroed region before the logical start (matching
+            // ScummVM's signed arithmetic on a pre-zeroed buffer).
+            let hpos = wrote.wrapping_sub(offs);
+            for i in 0..clen as usize {
+                if wrote >= unpacked_size {
+                    break;
+                }
+                let src = hpos.wrapping_add(i);
+                let b = if src < unpacked_size { output[src] } else { 0 };
+                output[wrote] = b;
+                wrote += 1;
+            }
+        } else {
+            // Literal byte
+            let byte = reader.read_bits(8)? as u8;
+            output[wrote] = byte;
+            wrote += 1;
+        }
+    }
+
+    Ok(output)
+}
+
+/// Read a compressed length value for LZS decompression.
+fn lzs_get_comp_len(reader: &mut BitReaderMsb) -> Result<u32, SciError> {
+    match reader.read_bits(2)? {
+        0 => Ok(2),
+        1 => Ok(3),
+        2 => Ok(4),
+        _ => {
+            match reader.read_bits(2)? {
+                0 => Ok(5),
+                1 => Ok(6),
+                2 => Ok(7),
+                _ => {
+                    let mut clen = 8u32;
+                    loop {
+                        let nibble = reader.read_bits(4)?;
+                        clen += nibble;
+                        if nibble != 0xF {
+                            break;
+                        }
+                    }
+                    Ok(clen)
+                }
+            }
+        }
     }
 }
 

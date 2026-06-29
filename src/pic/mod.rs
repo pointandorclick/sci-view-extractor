@@ -1,5 +1,6 @@
 pub mod reorder;
 pub mod sci11;
+pub mod sci32;
 pub mod vector;
 
 use crate::error::SciError;
@@ -20,6 +21,9 @@ pub struct PicScreens {
     pub height: usize,
     /// RGB palette (256 * 3 bytes).
     pub palette: [u8; 768],
+    /// Whether priority/control screens contain meaningful data.
+    /// SCI32 PICs are purely bitmap-based and don't have separate priority/control maps.
+    pub has_priority_control: bool,
 }
 
 impl PicScreens {
@@ -31,6 +35,7 @@ impl PicScreens {
             width,
             height,
             palette: [0; 768],
+            has_priority_control: true,
         }
     }
 }
@@ -45,6 +50,7 @@ pub fn decode_pic(
         SciVersion::Sci0 => decode_sci0_pic(data, game_palette),
         SciVersion::Sci1 => decode_sci1_pic(data, game_palette),
         SciVersion::Sci11 => decode_sci11_pic(data, game_palette),
+        SciVersion::Sci32 => sci32::decode_sci32_pic(data, game_palette),
     }
 }
 
