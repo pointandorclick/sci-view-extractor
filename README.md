@@ -8,6 +8,8 @@ Supports SCI0 (EGA), SCI1 (VGA), and SCI1.1 (VGA) games. Each PIC produces three
 - **Priority** - the priority screen as an 8-bit indexed PNG (indices 0-15), suitable for use as an AGS walk-behind mask
 - **Control** - the control screen as an 8-bit indexed PNG (indices 0-15), suitable for use as an AGS region/walkable area mask
 
+This tool was created to aid in the creation of [Sierra Quest](https://pointandclick.studio/games/sierra-quest) a fan-mdae point and click Sierra adventure game.
+
 ## Building
 
 ```
